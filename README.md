@@ -64,14 +64,14 @@ evaluate predictions with `grade.py`.
 
 ## Installation
 
-Tested with Python 3.12.
+Tested with Python 3.13.13.
 
 **Windows (PowerShell):**
 
 ```powershell
-py -m venv .venv
+python -m venv .venv
 .venv\Scripts\Activate.ps1
-py -m pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
 **Linux / macOS:**
