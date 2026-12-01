@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+
+# Virtuelno okruzenje
+.venv/
+venv/
+
+# IDE
+.vscode/
+.idea/
+
+# Sistemski fajlovi
+.DS_Store
+Thumbs.db
