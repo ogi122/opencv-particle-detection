@@ -1,70 +1,70 @@
-# Detekcija feromagnetnih čestica na mikroskopskim slikama
+# Ferromagnetic Particle Detection in Microscopic Images
 
-Domaći zadatak iz OpenCV-a: na mikroskopskim snimcima poprečnog presjeka magnetnog prstena
-treba pronaći svaku pojedinačnu feromagnetnu česticu i za nju upisati orijentisani
-bounding box (centar, dužine stranica, ugao) i površinu u CSV fajl.
+OpenCV computer vision project: on microscopic cross-section images of a magnetic ring,
+find each individual ferromagnetic particle and write its oriented bounding box
+(center, side lengths, angle) and area to a CSV file.
 
-Rješenje koristi **isključivo klasične OpenCV operacije** (prag, morfologija, povezane
-komponente, `cv2.minAreaRect`). Modeli mašinskog učenja se ne koriste.
+The solution uses **exclusively classical OpenCV operations** (thresholding, morphology,
+connected components, `cv2.minAreaRect`). No machine learning models are used.
 
-## Rezultat
+## Results
 
-Mjereno zvaničnim ocjenjivačem `grade.py` nad priloženim referentnim anotacijama
-(area-weighted mean F1 preko IoU pragova 0.50 – 0.95):
+Measured with the evaluation script `grade.py` against the provided reference annotations
+(area-weighted mean F1 across IoU thresholds 0.50 – 0.95):
 
-| slika | detektovano | referentno | mean F1 |
-|-------|------------:|-----------:|--------:|
-| V1    | 749 | 737 | 0.7962 |
-| V2    | 961 | 913 | 0.8182 |
-| V3    | 507 | 463 | 0.4194 |
-| V4    | 871 | 858 | 0.7260 |
-| V5    | 329 | 399 | 0.4632 |
-| V6    | 556 | 558 | 0.7480 |
-| **ukupno** | | | **0.6619** |
+| image | detected | reference | mean F1 |
+|-------|---------:|----------:|--------:|
+| V1    | 749      | 737       | 0.7962  |
+| V2    | 961      | 913       | 0.8182  |
+| V3    | 507      | 463       | 0.4194  |
+| V4    | 871      | 858       | 0.7260  |
+| V5    | 329      | 399       | 0.4632  |
+| V6    | 556      | 558       | 0.7480  |
+| **total** |      |           | **0.6619** |
 
-Primjer detekcije na slici V2 (crveno su detektovani okviri):
+Example detection on image V2 (detected boxes are drawn in red):
 
 ![V2](visualizations/V2.jpg)
 
-## Kako radi
+## How It Works
 
-Čestice su svijetle (bakarno-crvenkaste), a izolacija između njih je tamna. Algoritam
-za svaku sliku radi sljedeće:
+Particles are bright (copper-reddish), while the insulation between them is dark. For
+each image, the algorithm performs the following steps:
 
-1. **Zagladi sliku** Gaussovim blurom i uzme jedan kanal u kojem su čestice svijetle
-   (V iz HSV-a, crveni kanal ili sivu sliku).
-2. **Otsu prag** na tom kanalu odvaja čestice od izolacije. Prag se sam prilagodi
-   svakoj slici, pa ne zavisi od toga koliko je snimak osvijetljen.
-3. **Black-hat transformacija** pronalazi tanke tamne pukotine između čestica koje se
-   dodiruju. Ti pikseli se brišu iz maske i time se susjedne čestice razdvajaju.
-4. **Opening** uklanja sitan šum i tanke veze.
-5. **Povezane komponente**: svaka komponenta je jedna čestica.
-6. *(opciono, po slici)* **Obrezivanje repova**: kernel srazmjeran veličini čestice
-   odsiječe tanke mostove prema susjedu, pa okvir pokriva samo kompaktno jezgro.
-7. **Vraćanje obrisa**: brisanje pukotina je čestice malo „skupilo“, pa im se obris
-   vraća dilatacijom, ali samo na pikselima koji su bili svijetli.
-8. Za svaku česticu se `cv2.minAreaRect` računa orijentisani okvir, a `area_px` je
-   stvaran broj piksela čestice.
+1. **Smooth the image** with a Gaussian blur and select a single channel where particles
+   appear bright (V from HSV, red channel, or grayscale).
+2. **Otsu thresholding** on that channel separates particles from insulation. The threshold
+   adapts automatically to each image, making it invariant to overall brightness.
+3. **Black-hat transform** highlights thin dark cracks between touching particles. Those
+   pixels are removed from the mask to separate adjacent particles.
+4. **Opening** removes small noise specks and thin bridges.
+5. **Connected components**: each component represents a single particle.
+6. *(optional, per image)* **Tail trimming**: a kernel proportional to the particle's size
+   cuts off thin bridges leading to neighbors so the box covers only the compact core.
+7. **Contour restoration**: removing cracks slightly shrank the particles, so their contours
+   are restored via dilation, restricted only to pixels that were originally bright.
+8. For each particle, `cv2.minAreaRect` computes the oriented bounding box, and `area_px`
+   records the exact pixel count of the particle.
 
-## Struktura projekta
+## Project Structure
 
 ```text
-opencv-detekcija-cestica/
-├── detekcija_cestica.py   # detektor (glavni program)
-├── grade.py               # ocjenjivač (dobijen uz zadatak)
-├── requirements.txt       # potrebne biblioteke
-├── images/                # ulazne mikroskopske slike V1..V6
-├── gt/                    # referentne anotacije, koristi ih samo grade.py
-├── predictions/           # CSV fajlovi koje proizvodi detektor
-└── visualizations/        # slike sa nacrtanim okvirima
+opencv-particle-detection/
+├── detect_particles.py    # detector (main script)
+├── grade.py               # evaluation script
+├── requirements.txt       # required dependencies
+├── images/                # input microscopic images V1..V6
+├── gt/                    # reference annotations, used only by grade.py
+├── predictions/           # CSV files produced by the detector
+└── visualizations/        # images with drawn bounding boxes
 ```
 
-Detektor čita samo `images/`. Referentni fajlovi iz `gt/` koriste se isključivo za
-provjeru rezultata pomoću `grade.py`.
+The detector reads only from `images/`. Reference files in `gt/` are used solely to
+evaluate predictions with `grade.py`.
 
-## Instalacija
+## Installation
 
-Testirano sa Python 3.12.
+Tested with Python 3.12.
 
 **Windows (PowerShell):**
 
@@ -82,70 +82,70 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-## Pokretanje
+## Usage
 
-Detekcija nad svim slikama iz `images/`:
+Run detection on all images in `images/`:
 
 ```bash
-python detekcija_cestica.py
+python detect_particles.py
 ```
 
-Program pravi `predictions/V1.csv` ... `predictions/V6.csv` i slike sa okvirima u
-`visualizations/`. Dostupne opcije:
+The program generates `predictions/V1.csv` ... `predictions/V6.csv` and annotated images
+in `visualizations/`. Available options:
 
-| opcija | značenje |
-|--------|----------|
-| `--images PUTANJA` | folder sa ulaznim slikama (podrazumijevano `images/`) |
-| `--output PUTANJA` | folder za CSV rezultate (podrazumijevano `predictions/`) |
-| `--visualizations PUTANJA` | folder za slike sa okvirima |
-| `--no-visualizations` | ne čuva slike sa okvirima |
+| option | description |
+|--------|-------------|
+| `--images PATH` | folder with input images (default: `images/`) |
+| `--output PATH` | folder for CSV results (default: `predictions/`) |
+| `--visualizations PATH` | folder for images with bounding boxes |
+| `--no-visualizations` | skip saving images with drawn bounding boxes |
 
-Provjera rezultata ocjenjivačem:
+Evaluate results with the grading script:
 
 ```bash
 python grade.py gt predictions
 ```
 
-Očekivani ispis završava sa `mean_f1 = 0.6619`.
+The expected output ends with `mean_f1 = 0.6619`.
 
-## Format izlaznih CSV fajlova
+## Output CSV Format
 
-Jedan red je jedna čestica. Zaglavlje je obavezno.
+One row corresponds to one particle. The header is required.
 
-| kolona | značenje |
-|--------|----------|
-| `centroid_x`, `centroid_y` | centar čestice u pikselima (x je kolona, y je vrsta) |
-| `area_px` | površina čestice, tj. broj piksela koji joj pripadaju |
-| `major_axis_px` | dužina duže strane okvira |
-| `minor_axis_px` | dužina kraće strane okvira |
-| `orientation_deg` | ugao duže strane u opsegu [0, 180) |
+| column | description |
+|--------|-------------|
+| `centroid_x`, `centroid_y` | particle center in pixels (`x` is column, `y` is row) |
+| `area_px` | particle area, i.e., number of pixels belonging to it |
+| `major_axis_px` | length of the longer side of the bounding box |
+| `minor_axis_px` | length of the shorter side of the bounding box |
+| `orientation_deg` | angle of the longer side in the range `[0, 180)` |
 
-## Parametri po slici
+## Per-Image Parameters
 
-Boja i osvijetljenost bakra se razlikuju od snimka do snimka, pa svaka slika ima svoj
-skup parametara u rječniku `CONFIGS` u fajlu `detekcija_cestica.py`:
+Copper color and lighting vary from capture to capture, so each image has its own set of
+parameters in the `CONFIGS` dictionary inside `detect_particles.py`:
 
-| parametar | značenje |
-|-----------|----------|
-| `channel` | kanal na kojem se radi prag: `"V"`, `"R"` ili `"gray"` |
-| `blur_size` | veličina Gaussovog blura |
-| `threshold_offset` | pomjeranje Otsu praga |
-| `crack_kernel`, `crack_threshold` | veličina kernela i osjetljivost black-hat detekcije pukotina |
-| `opening_size` | veličina opening kernela (0 = isključeno) |
-| `grow_size` | veličina kernela za vraćanje obrisa (0 = isključeno) |
-| `min_area` | komponente manje od ovoga se odbacuju |
-| `trim_factor`, `trim_core_fraction` | obrezivanje repova (0 = isključeno) |
+| parameter | description |
+|-----------|-------------|
+| `channel` | channel used for thresholding: `"V"`, `"R"`, or `"gray"` |
+| `blur_size` | Gaussian blur kernel size |
+| `threshold_offset` | offset applied to the Otsu threshold |
+| `crack_kernel`, `crack_threshold` | kernel size and sensitivity for black-hat crack detection |
+| `opening_size` | morphological opening kernel size (`0` = disabled) |
+| `grow_size` | kernel size for contour restoration (`0` = disabled) |
+| `min_area` | components smaller than this area are discarded |
+| `trim_factor`, `trim_core_fraction` | tail trimming parameters (`0` = disabled) |
 
-Za sliku koja nije V1–V6 koristi se `DEFAULT_CONFIG`.
+For any image outside `V1–V6`, `DEFAULT_CONFIG` is used.
 
-## Napomene i ograničenja
+## Notes and Limitations
 
-- Slike **V3** i **V5** su najteže: na njima su čestice izbrazdane ogrebotinama od
-  poliranja koje liče na pukotine, pa se velike čestice često podijele na trake ili
-  spoje sa susjedima. Zato je njihov F1 (oko 0.42 i 0.46) niži nego na ostalim slikama.
-- Parametri u `CONFIGS` su podešavani uz pomoć `grade.py` na ovih šest slika, što
-  zadatak dozvoljava. Detektor ne čita referentne anotacije, a `area_px` je stvaran
-  broj piksela.
-- Rezultat je provjeren sa OpenCV 5.0 i 4.10 i oba daju isti `mean_f1`. U CSV fajlovima se
-  kod nekoliko kvadratnih okvira (gdje je „duža“ strana nejasna) ugao razlikuje za 90°, što
-  ne mijenja okvir ni ocjenu.
+- Images **V3** and **V5** are the most challenging: particles have polishing scratches
+  resembling cracks, causing larger particles to split into strips or merge with
+  neighbors. As a result, their F1 scores (around 0.42 and 0.46) are lower than on the
+  other images.
+- Parameters in `CONFIGS` were tuned using `grade.py` across these six images. The
+  detector does not read reference annotations, and `area_px` is the actual pixel count.
+- Verified with OpenCV 5.0 and 4.10, both producing the same `mean_f1`. In CSV outputs
+  for a few nearly square boxes (where the "longer" side is ambiguous), the angle can
+  differ by 90°, which does not change the box or the score.

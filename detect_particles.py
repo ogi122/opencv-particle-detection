@@ -1,16 +1,16 @@
-"""Detekcija feromagnetnih cestica na mikroskopskim slikama.
+"""Detection of ferromagnetic particles in microscopic images.
 
-Pokretanje:
-    python detekcija_cestica.py
+Usage:
+    python detect_particles.py
 
-Ulaz:
+Input:
     images/V1.jpg ... images/V6.jpg
 
-Izlaz:
+Output:
     predictions/V1.csv ... predictions/V6.csv
     visualizations/V1.jpg ... visualizations/V6.jpg
 
-Koristi samo klasicne OpenCV operacije. Ne koristi modele masinskog ucenja.
+Uses only classical OpenCV operations. Does not use machine learning models.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import cv2
 import numpy as np
 
 
-# Kolone moraju imati tacno ova imena i ovaj redosljed.
+# Columns must have these exact names and this exact order.
 CSV_COLUMNS = [
     "centroid_x",
     "centroid_y",
@@ -37,33 +37,33 @@ CSV_COLUMNS = [
 
 @dataclass(frozen=True)
 class DetectionConfig:
-    """Parametri segmentacije za jednu sliku.
+    """Segmentation parameters for a single image.
 
-    Ideja: cestice su svijetle, a izolacija i pukotine su tamne.
-      1. Zagladimo sliku i Otsu pragom odvojimo svijetle cestice od pozadine.
-      2. Black-hat pronalazi tanke tamne pukotine izmedju cestica koje su se
-         "slijepile"; te piksele brisemo iz maske.
-      3. Opening cisti sitan sum.
-      4. (opciono) Velike cestice se "obrezu": kernel srazmjeran velicini
-         cestice odsijece tanke repove koji vode prema susjedu.
-      5. Cestice se malo prosire nazad (grow_size), ali samo unutar
-         originalne maske, jer je brisanje pukotina malo "skupilo".
+    Idea: particles are bright, while insulation and cracks are dark.
+    1. Smooth the image and separate bright particles from the background using Otsu thresholding.
+    2. Black-hat finds thin dark cracks between particles that have
+       "stuck" together; we erase those pixels from the mask.
+    3. Opening cleans up fine noise.
+    4. (Optional) Large particles are "trimmed": a kernel proportional to the
+       particle's size cuts off thin tails leading toward a neighbor.
+    5. Particles are slightly expanded back (grow_size), but only within
+       the original mask, because erasing cracks shrank them a bit.
     """
 
-    channel: str = "V"                # "V" (HSV), "R" (crveni kanal) ili "gray"
-    blur_size: int = 7                # Gaussian blur (neparan broj)
-    threshold_offset: int = 0         # pomjeranje Otsu praga (+ stroze, - blaze)
-    crack_kernel: int = 15            # velicina black-hat kernela
-    crack_threshold: int = 25         # koliko tamna mora biti pukotina (0 = bez)
-    opening_size: int = 3             # MORPH_OPEN kernel (0 = preskoci)
-    grow_size: int = 7                # kernel za vracanje obrisa (0 = preskoci)
-    min_area: int = 150               # odbaci komponente manje od ovoga
-    trim_factor: float = 0.0          # obrezivanje repova (0 = iskljuceno)
-    trim_core_fraction: float = 0.3   # jezgro mora imati bar ovaj dio cestice
+    channel: str = "V"                # "V" (HSV), "R" (red channel), or "gray"
+    blur_size: int = 7                # Gaussian blur (odd number)
+    threshold_offset: int = 0         # Otsu threshold shift (+ stricter, - looser)
+    crack_kernel: int = 15            # Black-hat kernel size
+    crack_threshold: int = 25         # How dark a crack must be (0 = disabled)
+    opening_size: int = 3             # MORPH_OPEN kernel (0 = skip)
+    grow_size: int = 7                # Kernel for restoring contours (0 = skip)
+    min_area: int = 150               # Discard components smaller than this
+    trim_factor: float = 0.0          # Tail trimming (0 = disabled)
+    trim_core_fraction: float = 0.3   # Core must retain at least this fraction of the particle
 
 
-# Parametri su podeseni po slici jer se osvijetljenost i boja bakra razlikuju
-# od snimka do snimka. Svi koriste isti postupak, mijenjaju se samo vrijednosti.
+# Parameters are tuned per image because lighting and copper color vary
+# from shot to shot. All use the same pipeline; only the values change.
 CONFIGS: dict[str, DetectionConfig] = {
     "V1": DetectionConfig(
         channel="R", blur_size=11, threshold_offset=-1,
@@ -100,12 +100,12 @@ CONFIGS: dict[str, DetectionConfig] = {
 }
 
 
-# Ako se pojavi slika koja nije V1..V6, koristi se ovaj podrazumijevani skup.
+# If an image other than V1..V6 appears, this default set is used.
 DEFAULT_CONFIG = DetectionConfig()
 
 
 def make_kernel(size: int) -> np.ndarray | None:
-    """Pravi elipticni kernel; size=0 znaci da se operacija preskace."""
+    """Creates an elliptical kernel; size=0 means the operation is skipped."""
     if size <= 0:
         return None
     return cv2.getStructuringElement(
@@ -115,7 +115,7 @@ def make_kernel(size: int) -> np.ndarray | None:
 
 
 def brightness_channel(image: np.ndarray, config: DetectionConfig) -> np.ndarray:
-    """Zagladi sliku i vrati jedan kanal na kojem su cestice svijetle."""
+    """Smooths the image and returns a single channel where particles are bright."""
     blur_size: int = config.blur_size
     if blur_size > 1:
         if blur_size % 2 == 0:
@@ -123,7 +123,7 @@ def brightness_channel(image: np.ndarray, config: DetectionConfig) -> np.ndarray
         image = cv2.GaussianBlur(image, (blur_size, blur_size), 0)
 
     if config.channel == "R":
-        return image[:, :, 2].copy()  # OpenCV cuva boje kao B, G, R
+        return image[:, :, 2].copy()  # OpenCV stores colors as B, G, R
     if config.channel == "gray":
         return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     return cv2.cvtColor(image, cv2.COLOR_BGR2HSV)[:, :, 2]
@@ -135,12 +135,12 @@ def trim_tails(
     number_of_labels: int,
     config: DetectionConfig,
 ) -> np.ndarray:
-    """Obrezuje tanke repove velikih cestica.
+    """Trims thin tails from large particles.
 
-    Za svaku veliku cesticu radimo opening kernelom koji je srazmjeran njenoj
-    velicini: tanak most prema susjedu je uzi od kernela pa nestane, a
-    kompaktno jezgro ostane. Jezgru zatim vratimo obris (dilatacija unutar
-    originalne cestice).
+    For each large particle, we perform an opening with a kernel proportional to its
+    size: a thin bridge to a neighbor is narrower than the kernel and disappears, while
+    the compact core remains. We then restore the core's contour (dilation within
+    the original particle).
     """
     result: np.ndarray = np.zeros_like(labels)
     next_label: int = 1
@@ -176,7 +176,7 @@ def trim_tails(
             opened, connectivity=8, ltype=cv2.CV_32S
         )
 
-        # Jezgra koja su premala u odnosu na cesticu su "repovi": odbacujemo ih.
+        # Cores that are too small relative to the particle are "tails": discard them.
         core_areas: np.ndarray = np.bincount(cores.ravel(), minlength=core_count)
         too_small: np.ndarray = core_areas < max(
             config.min_area, config.trim_core_fraction * area
@@ -208,10 +208,10 @@ def segment_particles(
     image: np.ndarray,
     config: DetectionConfig,
 ) -> np.ndarray:
-    """Vraca int32 sliku labela: 0 je pozadina, 1..N su pojedinacne cestice."""
+    """Returns an int32 label image: 0 is background, 1..N are individual particles."""
     channel: np.ndarray = brightness_channel(image, config)
 
-    # 1. Otsu prag: cestice su svijetle, izolacija tamna.
+    # 1. Otsu threshold: particles are bright, insulation is dark.
     otsu_threshold: float
     otsu_threshold, _ = cv2.threshold(
         channel, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
@@ -219,8 +219,8 @@ def segment_particles(
     threshold: float = otsu_threshold + config.threshold_offset
     foreground: np.ndarray = (channel > threshold).astype(np.uint8) * 255
 
-    # 2. Black-hat istice tanke tamne linije (pukotine) unutar svijetlih
-    #    regiona. Brisanjem tih piksela razdvajamo susjedne cestice.
+    # 2. Black-hat highlights thin dark lines (cracks) inside bright
+    #    regions. Erasing these pixels separates adjacent particles.
     mask: np.ndarray = foreground.copy()
     if config.crack_threshold > 0 and config.crack_kernel > 0:
         blackhat: np.ndarray = cv2.morphologyEx(
@@ -228,12 +228,12 @@ def segment_particles(
         )
         mask[blackhat > config.crack_threshold] = 0
 
-    # 3. Opening uklanja sitne tacke i tanke veze.
+    # 3. Opening removes small dots and thin connections.
     opening_kernel: np.ndarray | None = make_kernel(config.opening_size)
     if opening_kernel is not None:
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, opening_kernel)
 
-    # 4. Svaka povezana komponenta je jedna cestica.
+    # 4. Each connected component is a single particle.
     number_of_labels: int
     labels: np.ndarray
     stats: np.ndarray
@@ -241,19 +241,19 @@ def segment_particles(
         mask, connectivity=8, ltype=cv2.CV_32S
     )
 
-    # 5. Opciono obrezivanje repova velikih cestica.
+    # 5. Optional tail trimming for large particles.
     if config.trim_factor > 0:
         labels = trim_tails(labels, stats, number_of_labels, config)
         number_of_labels = int(labels.max()) + 1
 
-    # Izbaci sitne komponente prije vracanja obrisa.
+    # Remove small components before restoring contours.
     areas: np.ndarray = np.bincount(labels.ravel(), minlength=number_of_labels)
     too_small: np.ndarray = areas < config.min_area
     too_small[0] = False
     labels[too_small[labels]] = 0
 
-    # 6. Brisanje pukotina je cestice malo "skupilo": vrati im obris, ali
-    #    samo na pikselima koji su prije brisanja bili svijetli.
+    # 6. Erasing cracks shrank the particles slightly: restore their contours,
+    #    but only on pixels that were bright before erasure.
     grow_kernel: np.ndarray | None = make_kernel(config.grow_size)
     if grow_kernel is not None:
         grown: np.ndarray = cv2.dilate(labels.astype(np.float32), grow_kernel)
@@ -267,13 +267,13 @@ def rectangle_to_particle(
     contour: np.ndarray,
     area_px: int,
 ) -> dict[str, float] | None:
-    """Pretvara konturu u centar, dimenzije i orijentaciju rotiranog bbox-a."""
+    """Converts a contour into center, dimensions, and orientation of a rotated bounding box."""
     (center_x, center_y), (width, height), angle = cv2.minAreaRect(contour)
 
     if width <= 0 or height <= 0:
         return None
 
-    # OpenCV ugao pripada strani width. CSV trazi ugao duze strane.
+    # OpenCV angle corresponds to the width side. The CSV requires the angle of the longer side.
     if width >= height:
         major_axis = width
         minor_axis = height
@@ -299,10 +299,10 @@ def detect_particles(
     image: np.ndarray,
     config: DetectionConfig,
 ) -> tuple[list[dict[str, float]], np.ndarray]:
-    """Detektuje cestice i vraca njihove orijentisane okvire."""
+    """Detects particles and returns their oriented bounding boxes."""
     labels: np.ndarray = segment_particles(image, config)
 
-    # Redoslijed piksela po labelu, da ne prolazimo cijelu sliku za svaku cesticu.
+    # Sort pixels by label so we don't scan the entire image for each particle.
     flat: np.ndarray = labels.ravel()
     order: np.ndarray = np.argsort(flat, kind="stable")
     counts: np.ndarray = np.bincount(flat)
@@ -347,7 +347,7 @@ def write_csv(
     particles: list[dict[str, float]],
     output_path: Path,
 ) -> None:
-    """Pise jedan CSV red po cestici u trazenom formatu."""
+    """Writes one CSV row per particle in the required format."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     with output_path.open("w", newline="", encoding="utf-8") as handle:
@@ -372,7 +372,7 @@ def save_visualization(
     particles: list[dict[str, float]],
     output_path: Path,
 ) -> None:
-    """Crtanje detektovanih rotiranih okvira radi vizuelne provjere."""
+    """Draws detected rotated bounding boxes for visual inspection."""
     visual = image.copy()
 
     for particle in particles:
@@ -399,7 +399,7 @@ def save_visualization(
 
     cv2.putText(
         visual,
-        f"Detektovano: {len(particles)}",
+        f"Detected: {len(particles)}",
         (25, 45),
         cv2.FONT_HERSHEY_SIMPLEX,
         1.0,
@@ -410,7 +410,7 @@ def save_visualization(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     if not cv2.imwrite(str(output_path), visual):
-        raise OSError(f"Ne mogu da sacuvam vizualizaciju: {output_path}")
+        raise OSError(f"Cannot save visualization: {output_path}")
 
 
 def process_folder(
@@ -418,9 +418,9 @@ def process_folder(
     output_dir: Path,
     visualization_dir: Path | None,
 ) -> int:
-    """Obradjuje sve slike u folderu i vraca broj obradjenih slika."""
+    """Processes all images in the folder and returns the number of processed images."""
     if not images_dir.is_dir():
-        raise FileNotFoundError(f"Folder sa slikama ne postoji: {images_dir}")
+        raise FileNotFoundError(f"Image folder does not exist: {images_dir}")
 
     image_paths = sorted(
         path
@@ -429,7 +429,7 @@ def process_folder(
     )
 
     if not image_paths:
-        raise FileNotFoundError(f"Nema slika u folderu: {images_dir}")
+        raise FileNotFoundError(f"No images found in folder: {images_dir}")
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -438,7 +438,7 @@ def process_folder(
     for image_path in image_paths:
         image = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
         if image is None:
-            print(f"Preskacem neispravnu sliku: {image_path.name}")
+            print(f"Skipping invalid image: {image_path.name}")
             continue
 
         config = CONFIGS.get(image_path.stem, DEFAULT_CONFIG)
@@ -452,7 +452,7 @@ def process_folder(
             save_visualization(image, particles, visualization_path)
 
         print(
-            f"{image_path.name}: {len(particles)} cestica -> {csv_path}"
+            f"{image_path.name}: {len(particles)} particles -> {csv_path}"
         )
         processed_count += 1
 
@@ -460,34 +460,34 @@ def process_folder(
 
 
 def parse_arguments() -> argparse.Namespace:
-    """Argumenti komandne linije."""
+    """Command-line arguments."""
     project_dir = Path(__file__).resolve().parent
 
     parser = argparse.ArgumentParser(
-        description="Detekcija feromagnetnih cestica pomocu OpenCV-a."
+        description="Detection of ferromagnetic particles using OpenCV."
     )
     parser.add_argument(
         "--images",
         type=Path,
         default=project_dir / "images",
-        help="Folder sa ulaznim slikama (podrazumijevano: images/).",
+        help="Folder with input images (default: images/).",
     )
     parser.add_argument(
         "--output",
         type=Path,
         default=project_dir / "predictions",
-        help="Folder za CSV rezultate (podrazumijevano: predictions/).",
+        help="Folder for CSV results (default: predictions/).",
     )
     parser.add_argument(
         "--visualizations",
         type=Path,
         default=project_dir / "visualizations",
-        help="Folder za slike sa okvirima; koristi --no-visualizations da ih preskocis.",
+        help="Folder for images with bounding boxes; use --no-visualizations to skip.",
     )
     parser.add_argument(
         "--no-visualizations",
         action="store_true",
-        help="Ne cuvaj slike sa nacrtanim okvirima.",
+        help="Do not save images with drawn bounding boxes.",
     )
 
     return parser.parse_args()
@@ -504,13 +504,13 @@ def main() -> int:
             visualization_dir=visualization_dir,
         )
     except (FileNotFoundError, OSError) as error:
-        print(f"Greska: {error}")
+        print(f"Error: {error}")
         return 1
 
-    print(f"\nZavrseno. Obradjeno slika: {count}")
-    print(f"CSV rezultati: {args.output.resolve()}")
+    print(f"\nFinished. Processed images: {count}")
+    print(f"CSV results: {args.output.resolve()}")
     if visualization_dir is not None:
-        print(f"Vizualizacije: {visualization_dir.resolve()}")
+        print(f"Visualizations: {visualization_dir.resolve()}")
 
     return 0
 
